@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field, field_validator
 
 DATE_PATTERN = r"^\d{4}-\d{2}-\d{2}$"
 TIME_24H_PATTERN = r"^(?:[01]\d|2[0-3]):[0-5]\d$"
+MOBILE_NUMBER_WITH_COUNTRY_CODE = r"^\+91[6-9]\d{9}$"
 
 class PatientData(BaseModel):
     fln: str = Field(
@@ -20,9 +21,9 @@ class PatientData(BaseModel):
         ..., 
         description="Gender"
     )
-    mobile: Optional[str] = Field(
-        None, 
-        description="Mobile number with country code (+91...)"
+    mobile: str = Field(
+        description="Mobile number with country code (+91...)",
+        pattern=MOBILE_NUMBER_WITH_COUNTRY_CODE
     )
     email: Optional[str] = Field(
         None, 
@@ -118,4 +119,54 @@ class RescheduleAppointmentRequest(BaseModel):
         None,
         description="New end time in HH:MM 24-hour format (fetch from slots data time difference if not provided)",
         pattern=TIME_24H_PATTERN,
+    )
+
+
+class ServiceBookingRequest(BaseModel):
+    service_id: str = Field(
+        ...,
+        description="Service/Package's unique identifier",
+    )
+    hospital_id: str = Field(
+        ...,
+        description="Hospital/facility/clinic's unique identifier",
+    )
+    date: str = Field(
+        ...,
+        description="service/package booking date in YYYY-MM-DD format (today or future)",
+        pattern=DATE_PATTERN,
+    )
+    slot_id: int = Field(
+        ...,
+        description="Package's slot identifier from package lookup",
+    )
+    slot_time: str = Field(
+        ...,
+        description="Package's slot time in HH:MM 24-hour format (fetch from slots data time difference if not provided)",
+    )
+    patient_first_name: str = Field(
+        ...,
+        description="Patient's first name",
+    )
+    patient_last_name: str = Field(
+        ...,
+        description="Patient's last name",
+    )
+    mobile: str = Field(
+        ...,
+        description="Patient's mobile number with country code (+91...)",
+    )
+    gender: str = Field(
+        ...,
+        description="Patient's gender (Male or Female or Other)",
+        pattern=r"^(Male|Female|Other)$",
+    )
+    patient_dob: str = Field(
+        ...,
+        description="Patient's date of birth (YYYY-MM-DD)",
+        pattern=DATE_PATTERN,
+    )
+    patient_uhid: Optional[str] = Field(
+        None,
+        description="Patient's unique health identifier (optional)",
     )
