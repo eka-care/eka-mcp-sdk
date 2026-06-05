@@ -213,6 +213,13 @@ class EkaEMRClient(BaseEMRClient):
             method="GET",
             endpoint=f"/dr/v1/doctor/service/{doctor_id}"
         )
+
+    async def create_crm_lead(
+        self,
+        lead_data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """Create a CRM lead."""
+        return {"error": "Not implemented", "message": "CRM lead creation is not available for this workspace"}
     
     # Appointment Slot APIs
     async def get_appointment_slots_raw(
@@ -346,7 +353,7 @@ class EkaEMRClient(BaseEMRClient):
             doctor_entries = []
             doctor_details = dict()
             is_doctor_selected = False
-            is_date_slot_available = False
+            # is_date_slot_available = False
 
             if doctor_id:   # single doctor is selected -> old flow
                 is_doctor_selected = True
@@ -361,7 +368,7 @@ class EkaEMRClient(BaseEMRClient):
                 all_clinics_list = entities_response.get('clinics', [])
 
                 doctor_clinics = find_doctor_clinics(all_clinics_list, doctor_id)
-                selected_doctor_details = build_doctor_details(doctor_profile, doctor_clinics)
+                selected_doctor_details = build_doctor_details(doctor_profile, doctor_clinics, hospital_id)
 
                 resolved_clinic_id = resolve_hospital_id(doctor_clinics, hospital_id) or hospital_id
 
@@ -377,7 +384,7 @@ class EkaEMRClient(BaseEMRClient):
                 )
                 if availability_list:
                     doctor_entry["availability"] = availability_list
-                    is_date_slot_available = True
+                    # is_date_slot_available = True
                 if new_preferred_date:
                     doctor_entry["preferred_date"] = new_preferred_date
 
@@ -395,26 +402,30 @@ class EkaEMRClient(BaseEMRClient):
 
             elif suggested_doctor_ids:       # doctor not selected but multiple suggestions
                 for suggested_doctor_id in suggested_doctor_ids:
-                    suggested_doctor_profile = await self.get_doctor_profile(suggested_doctor_id)
-                    entities_response = await self.get_business_entities()
-                    all_clinics_list = entities_response.get('clinics', [])
+                    try:
+                        suggested_doctor_profile = await self.get_doctor_profile(suggested_doctor_id)
+                        entities_response = await self.get_business_entities()
+                        all_clinics_list = entities_response.get('clinics', [])
 
-                    doctor_clinics = find_doctor_clinics(all_clinics_list, doctor_id)
-                    suggested_doctor_details = build_doctor_details(suggested_doctor_profile, doctor_clinics)
+                        doctor_clinics = find_doctor_clinics(all_clinics_list, suggested_doctor_id)
+                        suggested_doctor_details = build_doctor_details(suggested_doctor_profile, doctor_clinics)
 
-                    doctor_entry = {
-                        "doctor_id": suggested_doctor_id,
-                        "availability": [],
-                    }
-                    doctor_entries.append(doctor_entry)
-                    doctor_details[suggested_doctor_id] = suggested_doctor_details
+                        doctor_entry = {
+                            "doctor_id": suggested_doctor_id,
+                            "availability": [],
+                        }
+                        doctor_entries.append(doctor_entry)
+                        doctor_details[suggested_doctor_id] = suggested_doctor_details
+                    except Exception as e:
+                        logger.warning(f"Could not fetch availability for doctor {suggested_doctor_id}: {str(e)}")
+                        continue
             
             else:   # neither doctor_id nor suggested_doctor_ids are provided -> unexpected behaviour
                 raise EkaAPIError("Invalid request: either suggested_doctor_ids or doctor_id is required")
 
             # Build response based on client capability
             if supports_elicitation:
-                response = build_elicitation_response(doctor_entries, doctor_details, is_doctor_selected, is_date_slot_available, doctor_id, hospital_id)
+                response = build_elicitation_response(doctor_entries, doctor_details, is_doctor_selected, doctor_id, hospital_id)
             else:
                 response = build_plain_availability_response(doctor_entries, doctor_details, is_doctor_selected)
             return response
@@ -694,12 +705,13 @@ class EkaEMRClient(BaseEMRClient):
             params["doctor_id"] = doctor_id
         if clinic_id:
             params["clinic_id"] = clinic_id
-        if patient_id:
-            params["patient_id"] = patient_id
         if start_date:
             params["start_date"] = start_date
         if end_date:
             params["end_date"] = end_date
+        if patient_id:
+            params = {"patient_id": patient_id} # API constraint: patient_id cannot be combined with other filters
+
             
         return await self._make_request(
             method="GET",

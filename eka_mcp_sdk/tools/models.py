@@ -170,3 +170,34 @@ class ServiceBookingRequest(BaseModel):
         None,
         description="Patient's unique health identifier (optional)",
     )
+
+
+class GeneratePatientLead(BaseModel):
+    patient_mobile_number: str = Field(
+        ...,
+        description="Patient whatsapp mobile number WITHOUT country code. Only digits.",
+    )
+    patient_name: Optional[str] = Field(None, description="Patient Name")
+    mobile_country_code: Optional[str] = Field(
+        None,
+        description="Patient mobile country code WITH + prefix. e.g. '+91'",
+    )
+    patient_passport_number: Optional[str] = Field(
+        None, description="Patient Passport Number"
+    )
+    patient_country_name: Optional[str] = Field(
+        None, description="Patient Country Name"
+    )
+    patient_email_address: Optional[str] = Field(
+        None, description="Patient Email Address"
+    )
+    city_name: Optional[str] = Field(None, description="Preferred City Name")
+    city_id: Optional[int] = Field(None, description="Preferred City ID")
+    hospital_id: Optional[int] = Field(None, description="Preferred Hospital ID")
+    specialty: Optional[str] = Field(
+        None, description="Specialty / Treatment Required"
+    )
+    doctor_name: Optional[str] = Field(None, description="Doctor Name")
+    doctor_phone_number: Optional[str] = Field(
+        None, description="Doctor Phone Number"
+    )
