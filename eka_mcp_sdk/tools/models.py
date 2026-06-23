@@ -37,9 +37,9 @@ class PatientData(BaseModel):
 class AppointmentBookingRequest(BaseModel):
     """Appointment booking request model matching Eka Care API specification."""
     
-    patient_id: str = Field(
-        ...,
-        description="Patient's unique identifier (oid from patient lookup)",
+    patient_id: Optional[str] = Field(
+        None,
+        description="Patient's unique identifier (oid from patient lookup). Omit for registration and provide patient_name, dob, and gender.",
     )
     doctor_id: str = Field(
         ...,
@@ -72,6 +72,20 @@ class AppointmentBookingRequest(BaseModel):
         examples=["Regular checkup", "Follow-up consultation"]
     )
     
+    patient_name: Optional[str] = Field(
+        None,
+        description="Full patient name. Used for patient registration when patient_id is absent.",
+    )
+    dob: Optional[str] = Field(
+        None,
+        description="Date of birth in YYYY-MM-DD format. Used for patient registration when patient_id is absent.",
+        pattern=DATE_PATTERN,
+    )
+    gender: Optional[str] = Field(
+        None,
+        description="Patient gender (M/Male or F/Female). Used for patient registration when patient_id is absent.",
+    )
+
     @field_validator('date')
     @classmethod
     def validate_date_not_past(cls, v: str) -> str:
