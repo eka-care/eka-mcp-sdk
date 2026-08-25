@@ -614,6 +614,8 @@ class EkaEMRClient(BaseEMRClient):
         dob: Optional[str] = None,
         gender: Optional[str] = None,
         tag_ids: Optional[List[str]] = None,
+        session_id: Optional[str] = None,
+        token: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
         Smart appointment booking with automatic availability checking and alternate slot suggestions.
@@ -690,7 +692,11 @@ class EkaEMRClient(BaseEMRClient):
                 "start_time": start_timestamp,
                 "end_time": end_timestamp,
                 "mode": mode
-            }
+            },
+            "partner_meta": {
+                "conversation_id": session_id,
+                "source": "EkaAgents",
+            },
         }
 
         if tag_ids:
@@ -700,6 +706,9 @@ class EkaEMRClient(BaseEMRClient):
 
         if reason:
             appointment_data["appointment_details"]["reason"] = reason
+
+        if token is not None:
+            appointment_data["token"] = token
 
         # Tele-consultation: create a video consultation link via Horus
         vc_link_error = None

@@ -153,6 +153,8 @@ class AppointmentService:
         dob: Optional[str] = None,
         gender: Optional[str] = None,
         tag_ids: Optional[List[str]] = None,
+        session_id: Optional[str] = None,
+        token: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
         Book appointment with automatic availability checking and alternate slot suggestions.
@@ -176,6 +178,8 @@ class AppointmentService:
             dob=dob,
             gender=gender,
             tag_ids=tag_ids,
+            session_id=session_id,
+            token=token,
         )
     
     async def doctor_availability_elicitation(

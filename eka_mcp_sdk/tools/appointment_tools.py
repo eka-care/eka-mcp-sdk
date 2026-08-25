@@ -378,7 +378,8 @@ def register_appointment_tools(mcp: FastMCP) -> None:
             "clinic_id": booking.clinic_id,
             "date": booking.date,
             "start_time": booking.start_time,
-            "end_time": booking.end_time
+            "end_time": booking.end_time,
+            "token": booking.token,
         }
         is_duplicate, cached_response = dedup.check_and_get_cached("book_appointment", **dedup_params)
         
@@ -388,12 +389,19 @@ def register_appointment_tools(mcp: FastMCP) -> None:
         
         await ctx.info(f"[book_appointment] Booking for patient {booking.patient_id}")
         await ctx.debug(f"Details: date={booking.date}, time={booking.start_time}-{booking.end_time}, mode={booking.mode}")
+
+        meta = ctx.request_context.meta
+        if isinstance(meta, dict):
+            conversation_id = meta.get("conversation_id")
+        else:
+            conversation_id = getattr(meta, "conversation_id", None) if meta is not None else None
         
         try:
             token: AccessToken | None = get_access_token()
             access_token = token.token if token else None
             workspace_id = get_workspace_id()
             custom_headers = get_extra_headers()
+            session_id = custom_headers.get("session-id")
             client = ClientFactory.create_client(
                 workspace_id, access_token, custom_headers
             )
@@ -413,6 +421,8 @@ def register_appointment_tools(mcp: FastMCP) -> None:
                 dob=booking.dob,
                 gender=booking.gender,
                 tag_ids=tag_ids,
+                session_id=session_id,
+                token=booking.token,
             )
             
             if result.get("success"):
