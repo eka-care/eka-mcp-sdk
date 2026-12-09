@@ -30,6 +30,18 @@ SUPPORTED_FILE_SIGNATURES = {
 }
 
 
+def detect_file_type(file_bytes: bytes) -> Tuple[str, str]:
+    """(content_type, extension) of a PDF or JPEG/PNG image, from its leading bytes.
+
+    Raises:
+        EkaAPIError: If the bytes are not one of the supported types
+    """
+    for signature, (content_type, extension) in SUPPORTED_FILE_SIGNATURES.items():
+        if file_bytes.startswith(signature):
+            return content_type, extension
+    raise EkaAPIError("Unsupported file type; only PDF and images (JPEG, PNG) are allowed")
+
+
 class RecordsService:
     """Core service for patient medical records operations."""
 
@@ -148,6 +160,44 @@ class RecordsService:
         else:
             raise EkaAPIError("Either file_url or file_path must be provided")
 
+        return await self.upload_file_bytes(
+            patient_id,
+            file_bytes,
+            filename,
+            content_type,
+            title=title,
+            tags=tags,
+            document_type=document_type,
+            document_date=document_date,
+            cases=cases,
+        )
+
+    async def upload_file_bytes(
+        self,
+        patient_id: str,
+        file_bytes: bytes,
+        filename: str,
+        content_type: str,
+        title: Optional[str] = None,
+        tags: Optional[List[str]] = None,
+        document_type: Optional[str] = None,
+        document_date: Optional[int] = None,
+        cases: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Save file bytes as a medical record for a patient.
+
+        The one place a record reaches the vault: upload_patient_record and the
+        upload-link page both end here.
+        1. Register the document metadata and obtain a presigned storage URL.
+        2. Upload the file bytes directly to that presigned URL.
+
+        Returns:
+            Summary of the uploaded record including its document_id
+
+        Raises:
+            EkaAPIError: If any step of the upload fails
+        """
         file_size = len(file_bytes)
 
         doc_request: Dict[str, Any] = {
@@ -218,6 +268,11 @@ class RecordsService:
         if not os.path.isfile(file_path):
             raise EkaAPIError(f"File not found or not a regular file: {file_path}")
 
+        if os.path.getsize(file_path) > MAX_UPLOAD_FILE_SIZE_BYTES:
+            raise EkaAPIError(
+                f"File exceeds {MAX_UPLOAD_FILE_SIZE_BYTES // (1024 * 1024)} MB limit"
+            )
+
         filename = os.path.basename(file_path)
         content_type = mimetypes.guess_type(file_path)[0] or "application/octet-stream"
 
@@ -231,12 +286,8 @@ class RecordsService:
         """
         await self._ensure_public_https_url(file_url)
         file_bytes = await self.client.download_file(file_url, MAX_UPLOAD_FILE_SIZE_BYTES)
-
-        for signature, (content_type, extension) in SUPPORTED_FILE_SIGNATURES.items():
-            if file_bytes.startswith(signature):
-                return file_bytes, f"record.{extension}", content_type
-
-        raise EkaAPIError("Unsupported file type; only PDF and images (JPEG, PNG) are allowed")
+        content_type, extension = detect_file_type(file_bytes)
+        return file_bytes, f"record.{extension}", content_type
 
     @staticmethod
     async def _ensure_public_https_url(url: str) -> None:
