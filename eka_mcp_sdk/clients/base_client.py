@@ -132,9 +132,9 @@ class BaseEkaClient(ABC):
         try:
             error_data = response.json()
             return {
-                "message": error_data.get(
-                    "message", f"API error: {response.status_code}"
-                ),
+                "message": error_data.get("message")
+                or (error_data.get("error") if isinstance(error_data.get("error"), str) else None)
+                or f"API error: {response.status_code}",
                 "error_code": error_data.get("error", error_data.get("code")),
                 "details": error_data,
             }

@@ -14,6 +14,7 @@ from ..clients.client_factory import ClientFactory
 from ..clients.eka_emr_client import EkaEMRClient
 from ..services.appointment_service import AppointmentService
 from ..utils.deduplicator import get_deduplicator
+from ..utils.eka_response_parsers import ist_day_range
 from ..utils.enrichment_helpers import (
     extract_clinic_summary,
     extract_doctor_summary,
@@ -267,8 +268,9 @@ def register_appointment_tools(mcp: FastMCP) -> None:
             end_date_calc = effective_start + timedelta(days=max_days - 1)
 
             # Format dates for API call (ISO 8601)
-            start_datetime = f"{effective_start.strftime('%Y-%m-%d')}T00:00:00.000Z"
-            end_datetime = f"{end_date_calc.strftime('%Y-%m-%d')}T23:59:59.000Z"
+            start_datetime, end_datetime = ist_day_range(
+                effective_start.strftime("%Y-%m-%d"), end_date_calc.strftime("%Y-%m-%d")
+            )
 
             await ctx.debug(f"Fetching slots from {start_datetime} to {end_datetime}")
 

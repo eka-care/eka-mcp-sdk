@@ -5,8 +5,65 @@ Utility functions to parse Eka-specific API responses into common contract forma
 These are used by EkaEMRClient to transform raw API responses.
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
+
+
+def ist_day_range(start_date: str, end_date: str | None = None) -> tuple[str, str]:
+    """
+    Build a UTC ISO window covering whole India Standard Time (IST) days.
+
+    An IST day starts at 18:30 UTC on the previous day, so 2026-11-14 becomes
+    2026-11-13T18:30:00.000Z .. 2026-11-14T18:29:59.999Z.
+
+    Args:
+        start_date: First IST day, YYYY-MM-DD
+        end_date: Last IST day, YYYY-MM-DD (defaults to start_date)
+    """
+    start = datetime.strptime(start_date, "%Y-%m-%d") - timedelta(days=1)
+    end = end_date or start_date
+    return f"{start.strftime('%Y-%m-%d')}T18:30:00.000Z", f"{end}T18:29:59.999Z"
+
+
+def to_legacy_slot_shape(raw_response: Dict[str, Any], clinic_id: str) -> Dict[str, Any]:
+    """
+    Convert a Get Slots (GET /dr/v1/slots) response into the legacy
+    appointment/slot shape that the rest of this module reads:
+
+        {"data": {"schedule": {"<clinic_id>": [{"service_name", "fee", "slots": [...]}]}}}
+
+    Service schedules (slot_mode "service") contribute one entry per service, with the
+    name and price taken from data.services. Duration schedules (slot_mode "duration")
+    contribute one entry with their own slots.
+    """
+    data = raw_response.get("data") or {}
+    services_by_id = {s.get("service_id"): s for s in data.get("services") or []}
+    clinic_services: List[Dict[str, Any]] = []
+
+    for schedule in data.get("schedules") or []:
+        if schedule.get("clinic_id") != clinic_id:
+            continue
+        if schedule.get("slot_mode") == "service":
+            for service in schedule.get("services") or []:
+                meta = services_by_id.get(service.get("service_id"), {})
+                clinic_services.append({
+                    "service_name": meta.get("service_name", "Consultation"),
+                    "fee": meta.get("price"),
+                    "slots": service.get("slots") or [],
+                })
+        else:
+            clinic_services.append({
+                "service_name": schedule.get("name", "Consultation"),
+                "slots": schedule.get("slots") or [],
+            })
+
+    return {
+        "success": True,
+        "data": {
+            "schedule": {clinic_id: clinic_services},
+            "next": data.get("next"),
+        },
+    }
 
 
 def parse_slots_to_common_format(
