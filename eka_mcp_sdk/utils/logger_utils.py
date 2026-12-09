@@ -17,7 +17,8 @@ def _build_curl_command(method: str, url: str, headers: Dict[str, str], data: Op
     
     # Add headers
     for key, value in headers.items():
-        if mask_secrets and key.lower() in _SECRET_HEADERS:
+        if mask_secrets and str(key).lower() in _SECRET_HEADERS:
+            value = str(value)
             value = value[:12] + '...' if len(value) > 12 else '***'
         curl_parts.append(f"-H '{key}: {value}'")
     

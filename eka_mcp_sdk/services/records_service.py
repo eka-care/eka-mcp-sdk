@@ -268,11 +268,6 @@ class RecordsService:
         if not os.path.isfile(file_path):
             raise EkaAPIError(f"File not found or not a regular file: {file_path}")
 
-        if os.path.getsize(file_path) > MAX_UPLOAD_FILE_SIZE_BYTES:
-            raise EkaAPIError(
-                f"File exceeds {MAX_UPLOAD_FILE_SIZE_BYTES // (1024 * 1024)} MB limit"
-            )
-
         filename = os.path.basename(file_path)
         content_type = mimetypes.guess_type(file_path)[0] or "application/octet-stream"
 
