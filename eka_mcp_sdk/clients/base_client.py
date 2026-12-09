@@ -63,12 +63,16 @@ class BaseEkaClient(ABC):
             # Generate curl command for debugging
             curl_cmd = _build_curl_command(method, url, headers, data, params)
             self.last_curl_command = curl_cmd  # Store for test access
+            # Logs get the command with credentials cut short.
+            log_curl_cmd = _build_curl_command(
+                method, url, headers, data, params, mask_secrets=True
+            )
 
             # Use standard Python logging
             logger.debug(f"API Request: {method} {endpoint}")
             if params:
                 logger.debug(f"Request params: {params}")
-            logger.info("Curl command: %s", curl_cmd)
+            logger.info("Curl command: %s", log_curl_cmd)
 
             # Make request
             response = await self._http_client.request(
@@ -83,7 +87,7 @@ class BaseEkaClient(ABC):
                 logger.error(
                     f"API error: {response.status_code} - {response.text[:200]}"
                 )
-                logger.error("Failed request curl: %s", curl_cmd)
+                logger.error("Failed request curl: %s", log_curl_cmd)
 
                 error_detail = await self._parse_error_response(response)
                 raise EkaAPIError(

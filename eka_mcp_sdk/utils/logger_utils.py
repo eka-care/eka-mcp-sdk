@@ -1,7 +1,15 @@
 from typing import Dict, Any, Optional
 
-def _build_curl_command(method: str, url: str, headers: Dict[str, str], data: Optional[Dict[str, Any]] = None, params: Optional[Dict[str, Any]] = None) -> str:
-    """Build a curl command from request parameters."""
+# Headers whose values are credentials: never written to logs in full.
+_SECRET_HEADERS = {"authorization", "client-secret", "api-key", "x-api-key"}
+
+
+def _build_curl_command(method: str, url: str, headers: Dict[str, str], data: Optional[Dict[str, Any]] = None, params: Optional[Dict[str, Any]] = None, mask_secrets: bool = False) -> str:
+    """Build a curl command from request parameters.
+
+    With ``mask_secrets`` the values of credential headers are cut short, so
+    the command is safe to log.
+    """
     import urllib.parse
     
     # Start with basic curl command
@@ -9,9 +17,9 @@ def _build_curl_command(method: str, url: str, headers: Dict[str, str], data: Op
     
     # Add headers
     for key, value in headers.items():
-        # Mask sensitive headers
-        # if key.lower() in ['authorization', 'client-secret']:
-        #     value = value[:20] + '...' if len(value) > 20 else '***'
+        if mask_secrets and str(key).lower() in _SECRET_HEADERS:
+            value = str(value)
+            value = value[:12] + '...' if len(value) > 12 else '***'
         curl_parts.append(f"-H '{key}: {value}'")
     
     # Add query parameters to URL

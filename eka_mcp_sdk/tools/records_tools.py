@@ -6,13 +6,29 @@ from fastmcp.dependencies import CurrentContext
 from fastmcp.server.context import Context
 from fastmcp.server.dependencies import AccessToken, get_access_token
 
+from fastmcp.server.transforms.tool_transform import ToolTransform
+from fastmcp.tools.tool_transform import ArgTransformConfig, ToolTransformConfig
+
 from ..auth.models import EkaAPIError
 from ..clients.eka_emr_client import EkaEMRClient
+from ..config.settings import settings
 from ..services.records_service import RecordsService
+from ..services.upload_links import (
+    UPLOAD_LINK_TTL_SECONDS,
+    create_upload_link,
+    upload_links_enabled,
+)
 from ..utils.fastmcp_helper import readonly_tool_annotations, write_tool_annotations
 from ..utils.tool_registration import get_extra_headers
 
 logger = logging.getLogger(__name__)
+
+
+def _error(message: str, error_code: str | None = None) -> dict[str, Any]:
+    return {
+        "success": False,
+        "error": {"message": message, "status_code": None, "error_code": error_code},
+    }
 
 
 def register_records_tools(mcp: FastMCP) -> None:
@@ -207,12 +223,13 @@ def register_records_tools(mcp: FastMCP) -> None:
     )
     async def upload_patient_record(
         patient_id: Annotated[str, "Patient ID (oid from list/mobile lookup)"],
-        file_path: Annotated[
-            str | None, "Absolute path to a local file to upload (PDF, image, etc.)"
-        ] = None,
         file_url: Annotated[
             str | None,
-            "Public https URL of the file to upload (PDF or JPEG/PNG image, max 5MB)",
+            "https URL of the file the user shared (PDF or JPEG/PNG image, max 5MB). "
+            "Leave out when you have no URL for the file.",
+        ] = None,
+        file_path: Annotated[
+            str | None, "Absolute path to a file on this machine (local servers only)"
         ] = None,
         title: Annotated[str | None, "Human-readable title (max 256 chars)"] = None,
         tags: Annotated[
@@ -227,45 +244,91 @@ def register_records_tools(mcp: FastMCP) -> None:
         ctx: Context = CurrentContext(),
     ) -> dict[str, Any]:
         """
-        Upload a file as a medical record for a patient.
+        Save a file (prescription, lab report, scan) to a patient's medical records.
 
         When to use this tool
-        Use this to add a document (lab report, prescription scan, imaging, etc.)
-        to a patient's medical record vault. Provide either file_url (the URL of
-        a file the user shared, e.g. an attachment link; PDF or JPEG/PNG image,
-        max 5MB) or a local file_path. At least one is required; if both are
-        given, file_url is used. Pass the URL exactly as provided - never
-        construct or guess one.
-        The tool handles the full two-step eka upload flow (authorize + upload).
+        Use this to add a document to a patient's medical record vault.
+        - If you have a URL for the file (an https link the user shared), pass it
+          as file_url. Pass it exactly as given; never construct or guess one.
+        - If you have no URL for it (for example the user attached it in this
+          chat), call without file_url. The result is then either an upload_url
+          to give the user: a single-use page, valid 15 minutes, where they pick
+          the file; or an error asking the user to share the file another way.
+          After the user says the upload is done, call list_patient_records to
+          confirm it.
 
         Trigger Keywords / Phrases
         upload record, add document, attach lab report, upload file, add to vault,
-        store medical record, upload prescription
+        store medical record, upload prescription, save report
 
         Args:
             patient_id: Patient's unique identifier (oid)
-            file_path: Optional absolute path to the local file to upload
-            file_url: Optional public https URL of a PDF or image (JPEG/PNG), max 5MB
+            file_url: Optional https URL of a PDF or image (JPEG/PNG), max 5MB
+            file_path: Optional path to a local file (local servers only)
             title: Optional human-readable title
             tags: Optional list of tags
             document_type: Optional document type code (e.g. "lr")
             document_date: Optional document reference date as epoch seconds
 
         Returns:
-            Summary of the uploaded record including its new document_id and status.
+            The saved record (document_id, status "uploaded"), or for a call
+            without a file, status "awaiting_upload" with the upload_url.
         """
         # Never log file_url: presigned URLs carry credentials in their query string.
-        source = "file_url" if file_url else f"'{file_path}'"
+        source = "file_url" if file_url else "file_path" if file_path else "no file"
         await ctx.info(
-            f"[upload_patient_record] Uploading {source} for patient: {patient_id}"
+            f"[upload_patient_record] Uploading ({source}) for patient: {patient_id}"
         )
 
-        try:
-            token: AccessToken | None = get_access_token()
-            client = EkaEMRClient(
-                access_token=token.token if token else None,
-                custom_headers=get_extra_headers(),
+        if file_path and not settings.allow_local_files:
+            return _error(
+                "file_path is not available on this server. Pass file_url, or call "
+                "without a file to get an upload link for the user.",
+                "file_path_not_allowed",
             )
+
+        token: AccessToken | None = get_access_token()
+        access_token = token.token if token else None
+
+        if not file_url and not file_path:
+            if not upload_links_enabled():
+                return _error(
+                    "No file was given and this server cannot take uploads. Ask the "
+                    "user to attach the file in this chat, or pass its https URL as "
+                    "file_url.",
+                    "file_required",
+                )
+            upload_url = await create_upload_link(
+                {
+                    "patient_id": patient_id,
+                    "title": title,
+                    "tags": tags,
+                    "document_type": document_type,
+                    "document_date": document_date,
+                    "access_token": access_token,
+                    "extra_headers": get_extra_headers(),
+                }
+            )
+            await ctx.info("Created an upload link for the user")
+            return {
+                "success": True,
+                "data": {
+                    "status": "awaiting_upload",
+                    "upload_url": upload_url,
+                    "expires_in_minutes": UPLOAD_LINK_TTL_SECONDS // 60,
+                    "next_step": (
+                        "Give the user this link to upload the file; it works once, "
+                        "for 15 minutes. When they say it is done, call "
+                        "list_patient_records to confirm the record was saved."
+                    ),
+                },
+            }
+
+        client = EkaEMRClient(
+            access_token=access_token,
+            custom_headers=get_extra_headers(),
+        )
+        try:
             records_service = RecordsService(client)
             result = await records_service.upload_patient_record(
                 patient_id=patient_id,
@@ -292,3 +355,18 @@ def register_records_tools(mcp: FastMCP) -> None:
                     "error_code": e.error_code,
                 },
             }
+        finally:
+            await client.close()
+
+    if not settings.allow_local_files:
+        # A remote server must not read its own disk for a caller: hide file_path
+        # from the tool's schema (the tool also refuses it above).
+        mcp.add_transform(
+            ToolTransform(
+                {
+                    "upload_patient_record": ToolTransformConfig(
+                        arguments={"file_path": ArgTransformConfig(hide=True)}
+                    )
+                }
+            )
+        )
