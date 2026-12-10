@@ -44,6 +44,22 @@ class EkaSettings(BaseSettings):
     
     # Logging
     log_level: str = Field(default="INFO", description="Logging level")
+
+    # Medical record uploads
+    allow_local_files: bool = Field(
+        default=False,
+        description=(
+            "Let upload_patient_record read file_path from this server's own disk. "
+            "Only for a server on the user's machine: the stdio entry point turns it on."
+        ),
+    )
+    public_base_url: Optional[str] = Field(
+        default=None,
+        description=(
+            "URL users reach the SDK's own http server on, for upload links (dev). "
+            "A hosting server such as remote-mcp calls enable_upload_links itself."
+        ),
+    )
     
     # Workspace Configuration
     workspace_client_type: str = Field(

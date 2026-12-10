@@ -1,3 +1,4 @@
+import json
 import logging
 from abc import ABC, abstractmethod
 from typing import Any
@@ -10,6 +11,36 @@ from ..config.settings import settings
 from ..utils.logger_utils import _build_curl_command
 
 logger = logging.getLogger(__name__)
+
+EMR_ISSUER = "emr.eka.care"
+PHR_ISSUER = "phr.eka.care"
+
+
+def _use_emr_issuer(headers: dict[str, str]) -> None:
+    """Mark a request as coming from the doctor's EMR.
+
+    The vault files a record into the clinic's EMR (and lists from there) only
+    when the request's jwt-payload issuer is emr.eka.care or its client-id is a
+    doctor app. Otherwise it uses the caller's personal records, which the EMR
+    never shows. Tokens from accounts.eka.care (the remote MCP's OAuth login,
+    and matrix agent configs) carry another issuer, so this sets it.
+
+    Only when the payload names a business (b-id): the vault needs it to find
+    the clinic. Patient (phr.eka.care) payloads are left alone.
+    """
+    key = next((k for k in headers if k.lower() == "jwt-payload"), None)
+    if key is None:
+        return
+    try:
+        payload = json.loads(headers[key])
+    except (TypeError, ValueError):
+        return
+    if not isinstance(payload, dict) or not payload.get("b-id"):
+        return
+    if payload.get("iss") in (EMR_ISSUER, PHR_ISSUER):
+        return
+    payload["iss"] = EMR_ISSUER
+    headers[key] = json.dumps(payload)
 
 
 class BaseEkaClient(ABC):
@@ -34,8 +65,13 @@ class BaseEkaClient(ABC):
         data: dict[str, Any] | None = None,
         params: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
+        emr_scope: bool = False,
     ) -> dict[str, Any]:
-        """Make authenticated request to Eka.care API."""
+        """Make authenticated request to Eka.care API.
+
+        emr_scope: the request reads or writes the clinic's EMR records in the
+        vault (see _use_emr_issuer).
+        """
         # Get current settings and initialize url for exception handling
         api_base = api_base_url or settings.api_base_url
         url = f"{api_base}{endpoint}"
@@ -60,15 +96,22 @@ class BaseEkaClient(ABC):
             if self._custom_headers:
                 headers.update(self._custom_headers)
 
+            if emr_scope:
+                _use_emr_issuer(headers)
+
             # Generate curl command for debugging
             curl_cmd = _build_curl_command(method, url, headers, data, params)
             self.last_curl_command = curl_cmd  # Store for test access
+            # Logs get the command with credentials cut short.
+            log_curl_cmd = _build_curl_command(
+                method, url, headers, data, params, mask_secrets=True
+            )
 
             # Use standard Python logging
             logger.debug(f"API Request: {method} {endpoint}")
             if params:
                 logger.debug(f"Request params: {params}")
-            logger.info("Curl command: %s", curl_cmd)
+            logger.info("Curl command: %s", log_curl_cmd)
 
             # Make request
             response = await self._http_client.request(
@@ -83,7 +126,7 @@ class BaseEkaClient(ABC):
                 logger.error(
                     f"API error: {response.status_code} - {response.text[:200]}"
                 )
-                logger.error("Failed request curl: %s", curl_cmd)
+                logger.error("Failed request curl: %s", log_curl_cmd)
 
                 error_detail = await self._parse_error_response(response)
                 raise EkaAPIError(
@@ -132,9 +175,9 @@ class BaseEkaClient(ABC):
         try:
             error_data = response.json()
             return {
-                "message": error_data.get(
-                    "message", f"API error: {response.status_code}"
-                ),
+                "message": error_data.get("message")
+                or (error_data.get("error") if isinstance(error_data.get("error"), str) else None)
+                or f"API error: {response.status_code}",
                 "error_code": error_data.get("error", error_data.get("code")),
                 "details": error_data,
             }

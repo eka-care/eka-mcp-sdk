@@ -31,10 +31,12 @@ from ..utils.doctor_discovery_utils import (
     resolve_hospital_id,
 )
 from ..utils.eka_response_parsers import (
+    ist_day_range,
     parse_available_dates,
     parse_business_entities,
     parse_doctor_profile,
     parse_slots_to_common_format,
+    to_legacy_slot_shape,
 )
 from .base_emr_client import BaseEMRClient
 
@@ -199,12 +201,44 @@ class EkaEMRClient(BaseEMRClient):
     async def get_appointment_slots_raw(
         self, doctor_id: str, clinic_id: str, start_date: str, end_date: str
     ) -> dict[str, Any]:
-        """Get raw Appointment Slots response from API."""
-        return await self._make_request(
-            method="GET",
-            endpoint=f"/dr/v1/doctor/{doctor_id}/clinic/{clinic_id}/appointment/slot",
-            params={"start_date": start_date, "end_date": end_date},
-        )
+        """
+        Get slots from the Get Slots API (GET /dr/v1/slots), converted to the
+        legacy appointment/slot shape: {"data": {"schedule": {clinic_id: [...]}}}.
+
+        start_date / end_date must be full ISO UTC strings (see ist_day_range).
+        Only patient-bookable schedules are returned, matching the legacy API.
+        """
+        try:
+            raw_response = await self._make_request(
+                method="GET",
+                endpoint="/dr/v1/slots",
+                params={
+                    "doc_id": doctor_id,
+                    "cid": clinic_id,
+                    "startTime": start_date,
+                    "endTime": end_date,
+                    "bookable_by": "patient",
+                },
+            )
+        except EkaAPIError as e:
+            # The legacy API returned an empty schedule when the doctor had nothing
+            # patients can book on. Get Slots returns an error instead: 404 (no schedule /
+            # no matching service) or 400 (only duration-based schedules). Keep the old
+            # empty-schedule behaviour so callers still give their "no schedule" replies.
+            no_patient_schedule = e.status_code == 404 or (
+                e.status_code == 400 and "duration-based" in (e.message or "")
+            )
+            if no_patient_schedule:
+                logger.info("No patient-bookable schedule: %s", e.message)
+                return to_legacy_slot_shape({}, clinic_id)
+            raise
+        if raw_response.get("success") is False:
+            raise EkaAPIError(
+                raw_response.get("error") or "Failed to fetch appointment slots",
+                status_code=400,
+                error_code="SLOTS_ERROR",
+            )
+        return to_legacy_slot_shape(raw_response, clinic_id)
 
     async def get_appointment_slots(
         self, doctor_id: str, clinic_id: str, start_date: str, end_date: str
@@ -229,12 +263,13 @@ class EkaEMRClient(BaseEMRClient):
                 "metadata": {}
             }
         """
-        raw_response = await self.get_appointment_slots_raw(
-            doctor_id, clinic_id, start_date, end_date
-        )
-
-        # Parse the date from start_date (format: "YYYY-MM-DDTHH:MM:SS.sssZ")
+        # The tool passes whole days (YYYY-MM-DD or YYYY-MM-DDT00:00:00.000Z style);
+        # turn them into an IST-day UTC window for the Get Slots API.
         date = start_date.split("T")[0] if "T" in start_date else start_date
+        end_day = end_date.split("T")[0] if "T" in end_date else end_date
+        raw_response = await self.get_appointment_slots_raw(
+            doctor_id, clinic_id, *ist_day_range(date, end_day)
+        )
 
         return parse_slots_to_common_format(raw_response, clinic_id, date, doctor_id)
 
@@ -272,13 +307,8 @@ class EkaEMRClient(BaseEMRClient):
         Returns:
             Common contract format with all_slots, pricing, etc.
         """
-        # Convert simple date to ISO datetime range
-        start_datetime = f"{date}T00:00:00.000Z"
-        end_datetime = f"{date}T23:59:59.000Z"
-
-        return await self.get_appointment_slots(
-            doctor_id, clinic_id, start_datetime, end_datetime
-        )
+        # get_appointment_slots turns whole days into the IST-day UTC window
+        return await self.get_appointment_slots(doctor_id, clinic_id, date, date)
 
     async def doctor_availability_elicitation(
         self,
@@ -500,9 +530,10 @@ class EkaEMRClient(BaseEMRClient):
 
         try:
             # Fetch available dates for the range
-            start_datetime = f"{start_date.strftime('%Y-%m-%d')}T00:00:00.000Z"
             end_date_calc = start_date + timedelta(days=days - 1)
-            end_datetime = f"{end_date_calc.strftime('%Y-%m-%d')}T23:59:59.000Z"
+            start_datetime, end_datetime = ist_day_range(
+                start_date.strftime("%Y-%m-%d"), end_date_calc.strftime("%Y-%m-%d")
+            )
 
             available_dates_result = await self.get_available_dates(
                 doctor_id, clinic_id, start_datetime, end_datetime
@@ -629,8 +660,7 @@ class EkaEMRClient(BaseEMRClient):
             - If error: {"success": False, "error": {...}}
         """
         # Step 1: Fetch appointment slots (raw for availability flags)
-        start_datetime = f"{date}T00:00:00.000Z"
-        end_datetime = f"{date}T23:59:59.000Z"
+        start_datetime, end_datetime = ist_day_range(date)
 
         slots_result = await self.get_appointment_slots_raw(
             doctor_id, clinic_id, start_datetime, end_datetime
@@ -860,8 +890,7 @@ class EkaEMRClient(BaseEMRClient):
         slots_result = await self.get_appointment_slots_raw(
             appointment.get("doctor_id"),
             clinic_id,
-            f"{date}T00:00:00.000Z",
-            f"{date}T23:59:59.000Z",
+            *ist_day_range(date),
         )
         all_slots = extract_all_slots_from_schedule(
             validate_clinic_schedule(slots_result, clinic_id) or []
@@ -1025,6 +1054,7 @@ class EkaEMRClient(BaseEMRClient):
             endpoint="/mr/api/v1/docs",
             params=params or None,
             headers={"X-Pt-Id": patient_id, "Accept": "application/json"},
+            emr_scope=True,
         )
 
     async def get_medical_record(
@@ -1042,6 +1072,7 @@ class EkaEMRClient(BaseEMRClient):
             method="GET",
             endpoint=f"/mr/api/v1/docs/{document_id}",
             headers={"X-Pt-Id": patient_id, "Accept": "application/json"},
+            emr_scope=True,
         )
 
     async def delete_medical_record(
@@ -1059,6 +1090,7 @@ class EkaEMRClient(BaseEMRClient):
             method="DELETE",
             endpoint=f"/mr/api/v1/docs/{document_id}",
             headers={"X-Pt-Id": patient_id, "Accept": "application/json"},
+            emr_scope=True,
         )
 
     async def initiate_medical_record_upload(
@@ -1078,6 +1110,7 @@ class EkaEMRClient(BaseEMRClient):
             endpoint="/mr/api/v1/docs",
             data={"batch_request": batch_request},
             headers={"X-Pt-Id": patient_id},
+            emr_scope=True,
         )
 
     async def upload_file_to_presigned_url(

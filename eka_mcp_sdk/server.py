@@ -141,9 +141,21 @@ def main():
     args = parser.parse_args()
     
     logger.info(f"Starting Eka.care MCP Server with {args.transport} transport...")
-    
+
+    # Over stdio the server runs on the user's own machine, so a file path
+    # names the user's file. Must be set before the tools are registered.
+    if args.transport == "stdio":
+        settings.allow_local_files = True
+
     mcp = create_mcp_server()
-    
+
+    if args.transport == "http" and settings.public_base_url:
+        # Dev: links kept in memory, fine for this single process.
+        from key_value.aio.stores.memory import MemoryStore
+        from eka_mcp_sdk.services.upload_links import enable_upload_links
+
+        enable_upload_links(mcp, MemoryStore(), settings.public_base_url)
+
     if args.transport == "http":
         logger.info(f"Running HTTP server on {args.host}:{args.port}")
         mcp.run(transport="http", host=args.host, port=args.port, stateless_http=True)
