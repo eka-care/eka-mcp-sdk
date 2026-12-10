@@ -1,3 +1,4 @@
+import json
 import logging
 from abc import ABC, abstractmethod
 from typing import Any
@@ -10,6 +11,36 @@ from ..config.settings import settings
 from ..utils.logger_utils import _build_curl_command
 
 logger = logging.getLogger(__name__)
+
+EMR_ISSUER = "emr.eka.care"
+PHR_ISSUER = "phr.eka.care"
+
+
+def _use_emr_issuer(headers: dict[str, str]) -> None:
+    """Mark a request as coming from the doctor's EMR.
+
+    The vault files a record into the clinic's EMR (and lists from there) only
+    when the request's jwt-payload issuer is emr.eka.care or its client-id is a
+    doctor app. Otherwise it uses the caller's personal records, which the EMR
+    never shows. Tokens from accounts.eka.care (the remote MCP's OAuth login,
+    and matrix agent configs) carry another issuer, so this sets it.
+
+    Only when the payload names a business (b-id): the vault needs it to find
+    the clinic. Patient (phr.eka.care) payloads are left alone.
+    """
+    key = next((k for k in headers if k.lower() == "jwt-payload"), None)
+    if key is None:
+        return
+    try:
+        payload = json.loads(headers[key])
+    except (TypeError, ValueError):
+        return
+    if not isinstance(payload, dict) or not payload.get("b-id"):
+        return
+    if payload.get("iss") in (EMR_ISSUER, PHR_ISSUER):
+        return
+    payload["iss"] = EMR_ISSUER
+    headers[key] = json.dumps(payload)
 
 
 class BaseEkaClient(ABC):
@@ -34,8 +65,13 @@ class BaseEkaClient(ABC):
         data: dict[str, Any] | None = None,
         params: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
+        emr_scope: bool = False,
     ) -> dict[str, Any]:
-        """Make authenticated request to Eka.care API."""
+        """Make authenticated request to Eka.care API.
+
+        emr_scope: the request reads or writes the clinic's EMR records in the
+        vault (see _use_emr_issuer).
+        """
         # Get current settings and initialize url for exception handling
         api_base = api_base_url or settings.api_base_url
         url = f"{api_base}{endpoint}"
@@ -59,6 +95,9 @@ class BaseEkaClient(ABC):
             # Add instance custom headers
             if self._custom_headers:
                 headers.update(self._custom_headers)
+
+            if emr_scope:
+                _use_emr_issuer(headers)
 
             # Generate curl command for debugging
             curl_cmd = _build_curl_command(method, url, headers, data, params)

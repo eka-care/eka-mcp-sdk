@@ -1054,6 +1054,7 @@ class EkaEMRClient(BaseEMRClient):
             endpoint="/mr/api/v1/docs",
             params=params or None,
             headers={"X-Pt-Id": patient_id, "Accept": "application/json"},
+            emr_scope=True,
         )
 
     async def get_medical_record(
@@ -1071,6 +1072,7 @@ class EkaEMRClient(BaseEMRClient):
             method="GET",
             endpoint=f"/mr/api/v1/docs/{document_id}",
             headers={"X-Pt-Id": patient_id, "Accept": "application/json"},
+            emr_scope=True,
         )
 
     async def delete_medical_record(
@@ -1088,6 +1090,7 @@ class EkaEMRClient(BaseEMRClient):
             method="DELETE",
             endpoint=f"/mr/api/v1/docs/{document_id}",
             headers={"X-Pt-Id": patient_id, "Accept": "application/json"},
+            emr_scope=True,
         )
 
     async def initiate_medical_record_upload(
@@ -1107,6 +1110,7 @@ class EkaEMRClient(BaseEMRClient):
             endpoint="/mr/api/v1/docs",
             data={"batch_request": batch_request},
             headers={"X-Pt-Id": patient_id},
+            emr_scope=True,
         )
 
     async def upload_file_to_presigned_url(
